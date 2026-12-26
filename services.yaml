@@ -1,0 +1,11 @@
+# Read by the Jenkins pipeline (ajmart-jenkins-library). One entry per microservice.
+#   name     same name as in the GitOps values (services.<name>)
+#   path     folder with the Dockerfile; a change here builds this service
+#   ecrRepo  ECR repository, shared by staging and production
+services:
+  - name: web
+    path: services/web
+    ecrRepo: ajmart-web
+  - name: backend
+    path: services/backend
+    ecrRepo: ajmart-backend

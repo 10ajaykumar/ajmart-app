@@ -1,0 +1,46 @@
+# Serves the React app and forwards /api/* to the backend.
+# Settings (environment variables, see docker-compose.yml and the Dockerfile):
+#   BACKEND_URL  address of the backend
+#   BASE_PATH    where the store lives on the website: / or /staging/ (start and end with /)
+#   APP_VERSION  shown at /version, so the pipeline can check what is running
+# Slows down password guessing: 2 sign-in or register requests a second per address, with short bursts allowed.
+limit_req_zone $binary_remote_addr zone=auth:1m rate=2r/s;
+limit_req_status 429;
+
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    client_max_body_size 6m;
+    server_tokens off;
+
+    include /etc/nginx/security-headers.conf;
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_read_timeout 30s;
+
+    # Look the backend's name up again every 10 s (Docker DNS / cluster DNS), so a restarted or
+    # rescheduled backend with a new IP never leaves the site returning 502.
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+    resolver_timeout 3s;
+    set $backend ${BACKEND_URL};
+
+    # The load balancer sends /staging/cart as it is: remove the base path first. No change for "/".
+    rewrite ^${BASE_PATH}(.*)$ /$1;
+
+    # /api/orders on the site is /orders on the backend.
+    location /api/ { rewrite ^/api(/.*)$ $1 break; proxy_pass $backend; }
+    location /api/auth/ { limit_req zone=auth burst=20 nodelay; rewrite ^/api(/.*)$ $1 break; proxy_pass $backend; }
+    location = /healthz { access_log off; return 200 "ok\n"; }
+    location = /version { access_log off; add_header Cache-Control "no-store"; return 200 "${APP_VERSION}\n"; }
+
+    location /assets/ { expires 30d; add_header Cache-Control "public, immutable"; include /etc/nginx/security-headers.conf; }
+    # Single-page app: unknown paths load index.html, which is never cached so updates show at once.
+    location / {
+        try_files $uri /index.html;
+        sub_filter '<base href="/" />' '<base href="${BASE_PATH}" />';
+        add_header Cache-Control "no-cache";
+        include /etc/nginx/security-headers.conf;
+    }
+}

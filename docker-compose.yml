@@ -1,0 +1,66 @@
+# AJ Mart Lite: two microservices (web and backend) plus Postgres.
+#   docker compose up --build -d --wait               # images on a persistent volume
+#   docker compose --profile s3 up --build -d         # with IMAGE_STORAGE=s3 and S3_ENDPOINT=http://s3-local:9090
+name: ajmart-lite
+
+services:
+  web:
+    build: ./services/web
+    image: ${REGISTRY:-ajmart-lite}/web:${TAG:-latest}
+    ports: ["${WEB_PORT:-8081}:8080"]
+    depends_on: { backend: { condition: service_healthy } }
+    restart: unless-stopped
+
+  backend:
+    build: ./services/backend
+    image: ${REGISTRY:-ajmart-lite}/backend:${TAG:-latest}
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      DATABASE_URL: postgres://${POSTGRES_USER:-ajmart}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/ajmart
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@ajmart.dev}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      DEMO_USER_EMAIL: ${DEMO_USER_EMAIL:-shopper@ajmart.dev}
+      DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
+      IMAGE_STORAGE: ${IMAGE_STORAGE:-local}
+      IMAGE_DIR: /data/images
+      S3_BUCKET: ${S3_BUCKET:-ajmart-images}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Order emails stay off until SMTP_USER and SMTP_PASSWORD are set in .env.
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-AJ Mart <orders@ajmart.dev>}
+      STORE_URL: ${STORE_URL:-http://localhost:8081}
+    volumes: ["product-images:/data/images"]
+    depends_on: { postgres: { condition: service_healthy } }
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ajmart}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ajmart
+    volumes: ["pg-data:/var/lib/postgresql/data"]
+    healthcheck:
+      # -h: the temporary server used while the database is first created does not count as ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d ajmart"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Local S3 stand-in for trying IMAGE_STORAGE=s3 without an AWS account. Started only with --profile s3.
+  s3-local:
+    image: adobe/s3mock:4.9.1
+    profiles: ["s3"]
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: ${S3_BUCKET:-ajmart-images}
+
+volumes:
+  pg-data:
+  product-images:
